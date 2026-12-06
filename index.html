@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BabyCam IA — Monitor Inteligente</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --ok: #238636;
+      --danger: #da3633;
+      --accent: #2f81f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 20px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+    h1 { font-size: 1.4rem; }
+    .badges { display: flex; gap: 10px; }
+    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.85rem; background: var(--card); border: 1px solid var(--border); }
+    .badge.on { border-color: var(--ok); color: #3fb950; }
+    .badge.off { border-color: var(--danger); color: #f85149; }
+
+    .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; max-width: 1200px; margin: 0 auto; }
+    @media (max-width: 850px) { .grid { grid-template-columns: 1fr; } }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .card h2 { font-size: 1rem; color: var(--muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+
+    .video-box { width: 100%; aspect-ratio: 4/3; background: #000; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .video-box img { width: 100%; height: 100%; object-fit: contain; }
+
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    button { background: #21262d; color: var(--text); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; transition: 0.15s; }
+    button:hover { background: #30363d; border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { filter: brightness(1.1); }
+
+    .alerta-box { padding: 16px; border-radius: 10px; border: 1px solid var(--border); background: #0d1117; margin-bottom: 14px; transition: 0.2s; }
+    .alerta-box.peligro { border-color: var(--danger); background: rgba(218, 54, 51, 0.15); }
+    .alerta-box.seguro { border-color: var(--ok); background: rgba(35, 134, 54, 0.12); }
+    .alerta-titulo { font-size: 1.1rem; font-weight: 700; margin-bottom: 6px; }
+    .motivo { color: var(--text); line-height: 1.45; font-size: 0.95rem; }
+
+    .indicadores { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    .ind { background: #0d1117; border: 1px solid var(--border); padding: 12px; border-radius: 8px; }
+    .ind span { display: block; font-size: 0.8rem; color: var(--muted); }
+    .ind strong { font-size: 1rem; margin-top: 4px; display: block; }
+
+    .log { background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 10px; height: 180px; overflow-y: auto; font-family: monospace; font-size: 0.82rem; color: var(--muted); }
+    .log div { margin-bottom: 6px; border-bottom: 1px solid #21262d; padding-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>BabyCam IA — Panel de Monitoreo</h1>
+    <div class="badges">
+      <div id="badge-ws" class="badge off">Servidor: Desconectado</div>
+      <div id="badge-esp" class="badge off">ESP32 Sensores: Desconectado</div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <h2>Cámara en Vivo (ESP32-CAM)</h2>
+      <div class="video-box">
+        <img id="stream" src="__URL_STREAM_CAM__" alt="Stream de la ESP32-CAM" />
+      </div>
+      <div class="controls">
+        <button onclick="moverServo(30)">Izquierda (30°)</button>
+        <button onclick="moverServo(90)">Centro (90°)</button>
+        <button onclick="moverServo(150)">Derecha (150°)</button>
+        <button class="primary" onclick="analizarAhora()">Analizar Foto Ahora (IA)</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Diagnóstico Multimodal (Gemini)</h2>
+      <div id="alerta-box" class="alerta-box">
+        <div id="alerta-titulo" class="alerta-titulo">En espera de eventos...</div>
+        <div id="alerta-motivo" class="motivo">Cuando el PIR detecte movimiento, escuche sonido o pulses "Analizar Foto Ahora", aparecerá aquí el resultado.</div>
+      </div>
+
+      <div class="indicadores">
+        <div class="ind">
+          <span>Seguridad Postural</span>
+          <strong id="ind-postura">—</strong>
+        </div>
+        <div class="ind">
+          <span>Detección de Llanto</span>
+          <strong id="ind-llanto">—</strong>
+        </div>
+      </div>
+
+      <h2>Registro en Tiempo Real</h2>
+      <div id="log" class="log"></div>
+    </section>
+  </main>
+
+  <script>
+    const wsProtocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${wsProtocol}//${location.host}/ws/web`);
+
+    const badgeWs = document.getElementById("badge-ws");
+    const badgeEsp = document.getElementById("badge-esp");
+    const alertaBox = document.getElementById("alerta-box");
+    const alertaTitulo = document.getElementById("alerta-titulo");
+    const alertaMotivo = document.getElementById("alerta-motivo");
+    const indPostura = document.getElementById("ind-postura");
+    const indLlanto = document.getElementById("ind-llanto");
+    const logBox = document.getElementById("log");
+
+    function agregarLog(texto) {
+      const hora = new Date().toLocaleTimeString();
+      const linea = document.createElement("div");
+      linea.textContent = `[${hora}] ${texto}`;
+      logBox.prepend(linea);
+    }
+
+    function sonarAlerta() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.35);
+      } catch (e) {}
+    }
+
+    ws.onopen = () => {
+      badgeWs.textContent = "Servidor: Conectado";
+      badgeWs.className = "badge on";
+      agregarLog("Conectado al servidor BabyCam.");
+    };
+
+    ws.onclose = () => {
+      badgeWs.textContent = "Servidor: Desconectado";
+      badgeWs.className = "badge off";
+      agregarLog("Conexión perdida con el servidor.");
+    };
+
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+
+      if (data.tipo === "esp32_estado") {
+        badgeEsp.textContent = data.conectado ? "ESP32 Sensores: Conectado" : "ESP32 Sensores: Desconectado";
+        badgeEsp.className = data.conectado ? "badge on" : "badge off";
+        agregarLog(data.conectado ? "ESP32 DevKit conectado." : "ESP32 DevKit desconectado.");
+      }
+      else if (data.tipo === "pir") {
+        agregarLog(`PIR: ${data.mensaje}`);
+      }
+      else if (data.tipo === "estado") {
+        agregarLog(data.mensaje);
+      }
+      else if (data.tipo === "servo") {
+        agregarLog(`Servo SG90 movido a ${data.angulo}°`);
+      }
+      else if (data.tipo === "alerta") {
+        indPostura.textContent = data.peligro_postura ? "PELIGRO" : "Normal";
+        indPostura.style.color = data.peligro_postura ? "#f85149" : "#3fb950";
+
+        indLlanto.textContent = data.llanto_detectado ? "LLANTO DETECTADO" : "Silencio / Normal";
+        indLlanto.style.color = data.llanto_detectado ? "#f85149" : "#3fb950";
+
+        alertaMotivo.textContent = data.motivo;
+
+        if (data.alerta_activa) {
+          alertaBox.className = "alerta-box peligro";
+          alertaTitulo.textContent = `ALERTA ACTIVA (${data.hora})`;
+          sonarAlerta();
+        } else {
+          alertaBox.className = "alerta-box seguro";
+          alertaTitulo.textContent = `Estado Normal (${data.hora})`;
+        }
+        agregarLog(`IA (${data.origen}): ${data.motivo}`);
+      }
+    };
+
+    function moverServo(angulo) {
+      ws.send(JSON.stringify({ comando: "servo", angulo }));
+    }
+
+    function analizarAhora() {
+      ws.send(JSON.stringify({ comando: "analizar_ahora" }));
+      agregarLog("Solicitud manual de análisis enviada...");
+    }
+  </script>
+</body>
+</html>
